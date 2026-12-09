@@ -146,6 +146,14 @@
       let snake, direction, nextDirection, food, score, state = 'ready', timer;
       let ghostActive, ghostUntil, nextGhostAt, highScoreTarget, highScoreAwarded;
       let elapsed, activeSince;
+      const EFFECT_MS = 5000, POWERUP_LIFE = 70;
+      const effects = {
+        goku: { speed: 0.55, bonus: 15, label: 'SUPER SAIYAN +15' },
+        spidey: { speed: 1.7, bonus: 5, label: 'SPIDEY SENSE: SLOW +5' }
+      };
+      let powerUp = null, effect = null;
+      let cell_ = null, babies = [], gokuCount = 0;
+      const CELL_MS = 10000, CELL_BONUS_MS = 5000, GOKUS_FOR_CELL = 3, BABY_PENALTY = 5;
       let best = 0;
       try { best = Math.max(0, Number(localStorage.getItem('neon-snake-best')) || 0); } catch (error) { console.warn('Best score could not be loaded.', error); }
       bestEl.textContent = best;
@@ -160,6 +168,11 @@
         nextGhostAt = ghostInterval;
         highScoreTarget = best > 0 ? best + 1 : 10;
         highScoreAwarded = false;
+        powerUp = null;
+        effect = null;
+        cell_ = null;
+        babies = [];
+        gokuCount = 0;
         elapsed = 0;
         activeSince = 0;
         scoreEl.textContent = score;
@@ -175,6 +188,169 @@
           }
         }
         food = free.length ? free[Math.floor(Math.random() * free.length)] : null;
+      }
+
+      function maybeSpawnPowerUp() {
+        if (powerUp || effect || Math.random() > 0.3) return;
+        const free = [];
+        for (let y = 0; y < rows; y++) {
+          for (let x = 0; x < cols; x++) {
+            if (!snake.some(p => p.x === x && p.y === y) && !(food && food.x === x && food.y === y)) free.push({ x, y });
+          }
+        }
+        if (!free.length) return;
+        const spot = free[Math.floor(Math.random() * free.length)];
+        powerUp = { ...spot, type: Math.random() < 0.5 ? 'goku' : 'spidey', life: POWERUP_LIFE };
+      }
+
+      function drawGoku(cx, cy) {
+        ctx.save();
+        ctx.shadowColor = '#ffe14d';
+        ctx.shadowBlur = 16;
+        ctx.fillStyle = '#ffd92e';
+        ctx.beginPath();
+        ctx.moveTo(cx - 11, cy + 2); ctx.lineTo(cx - 12, cy - 8); ctx.lineTo(cx - 6, cy - 4);
+        ctx.lineTo(cx - 5, cy - 14); ctx.lineTo(cx, cy - 6); ctx.lineTo(cx + 5, cy - 14);
+        ctx.lineTo(cx + 6, cy - 4); ctx.lineTo(cx + 12, cy - 8); ctx.lineTo(cx + 11, cy + 2);
+        ctx.closePath();
+        ctx.fill();
+        ctx.shadowBlur = 0;
+        ctx.fillStyle = '#ffd7a8';
+        ctx.beginPath(); ctx.arc(cx, cy + 2, 7, 0, Math.PI * 2); ctx.fill();
+        ctx.fillStyle = '#1b6b4a';
+        ctx.fillRect(cx - 5, cy, 4, 2); ctx.fillRect(cx + 1, cy, 4, 2);
+        ctx.restore();
+      }
+
+      function drawSpidey(cx, cy) {
+        ctx.save();
+        ctx.shadowColor = '#ff2a2a';
+        ctx.shadowBlur = 14;
+        ctx.fillStyle = '#e02424';
+        ctx.beginPath(); ctx.ellipse(cx, cy, 8, 10, 0, 0, Math.PI * 2); ctx.fill();
+        ctx.shadowBlur = 0;
+        ctx.strokeStyle = '#4a0808';
+        ctx.lineWidth = 1;
+        ctx.beginPath();
+        ctx.moveTo(cx, cy - 10); ctx.lineTo(cx, cy + 10);
+        ctx.moveTo(cx - 8, cy); ctx.lineTo(cx + 8, cy);
+        ctx.moveTo(cx - 6, cy - 6); ctx.lineTo(cx + 6, cy + 6);
+        ctx.moveTo(cx + 6, cy - 6); ctx.lineTo(cx - 6, cy + 6);
+        ctx.stroke();
+        ctx.fillStyle = '#fff';
+        ctx.strokeStyle = '#111';
+        [-1, 1].forEach(s => {
+          ctx.beginPath();
+          ctx.moveTo(cx + s * 1.5, cy - 1); ctx.lineTo(cx + s * 7, cy - 4); ctx.lineTo(cx + s * 6, cy + 3);
+          ctx.closePath(); ctx.fill(); ctx.stroke();
+        });
+        ctx.restore();
+      }
+
+      function drawLightning(part) {
+        const cx = (part.x + .5) * cell, cy = (part.y + .5) * cell;
+        ctx.save();
+        ctx.strokeStyle = Math.random() < .5 ? '#fff9a8' : '#7fd4ff';
+        ctx.lineWidth = 2;
+        ctx.shadowColor = '#fff176';
+        ctx.shadowBlur = 10;
+        for (let b = 0; b < 2; b++) {
+          ctx.beginPath();
+          let a = Math.random() * Math.PI * 2, x = cx, y = cy;
+          ctx.moveTo(x, y);
+          for (let i = 0; i < 4; i++) {
+            a += (Math.random() - .5) * 2.4;
+            x += Math.cos(a) * 8; y += Math.sin(a) * 8;
+            ctx.lineTo(x, y);
+          }
+          ctx.stroke();
+        }
+        ctx.restore();
+      }
+
+      function addScore(points, now) {
+        score += points;
+        scoreEl.textContent = score;
+        if (!highScoreAwarded && score >= highScoreTarget) {
+          highScoreAwarded = true;
+          activateGhost(now);
+        }
+        if (score > best) {
+          best = score;
+          bestEl.textContent = best;
+          try { localStorage.setItem('neon-snake-best', String(best)); } catch (error) { console.warn('Best score could not be saved.', error); }
+        }
+      }
+
+      function freeSpots() {
+        const free = [];
+        for (let y = 0; y < rows; y++) {
+          for (let x = 0; x < cols; x++) {
+            const taken = p => p.x === x && p.y === y;
+            if (!snake.some(taken) && !(food && taken(food)) && !(powerUp && taken(powerUp)) &&
+                !babies.some(taken) && !(cell_ && cell_.body.some(taken))) free.push({ x, y });
+          }
+        }
+        return free;
+      }
+
+      function spawnCell(now) {
+        const head = snake[0];
+        const all = freeSpots();
+        const far = all.filter(p => Math.abs(p.x - head.x) + Math.abs(p.y - head.y) > 12);
+        const spots = far.length ? far : all;
+        if (!spots.length) return;
+        gokuCount = 0;
+        const s = spots[Math.floor(Math.random() * spots.length)];
+        cell_ = { body: [s, s, s, s], until: now + CELL_MS, power: 0, acc: 0, announceUntil: now + 2000 };
+      }
+
+      function spawnBaby() {
+        const spots = freeSpots();
+        if (spots.length) babies.push(spots[Math.floor(Math.random() * spots.length)]);
+      }
+
+      function stepCell() {
+        const head = cell_.body[0];
+        const dist = (a, b) => Math.abs(a.x - b.x) + Math.abs(a.y - b.y);
+        let target = snake[0], nearest = 9;
+        babies.forEach(b => { const d = dist(head, b); if (d < nearest) { nearest = d; target = b; } });
+        const options = Object.values(directions)
+          .map(d => ({ x: head.x + d.x, y: head.y + d.y }))
+          .filter(p => p.x >= 0 && p.x < cols && p.y >= 0 && p.y < rows &&
+            !cell_.body.slice(0, -1).some(b => b.x === p.x && b.y === p.y));
+        if (!options.length) return;
+        options.sort((a, b) => dist(a, target) - dist(b, target) || Math.random() - .5);
+        const next = options[0];
+        cell_.body.unshift(next);
+        const bi = babies.findIndex(b => b.x === next.x && b.y === next.y);
+        if (bi >= 0) {
+          babies.splice(bi, 1);
+          cell_.power++;
+          cell_.until += CELL_BONUS_MS;
+        } else {
+          cell_.body.pop();
+        }
+      }
+
+      // Returns true when Cell has caught the player.
+      function updateCell(now) {
+        if (!cell_) return false;
+        if (now >= cell_.until) { cell_ = null; babies = []; return false; }
+        const hitsPlayer = () => cell_.body.some(c => snake.some(p => p.x === c.x && p.y === c.y));
+        if (hitsPlayer()) return true;
+        cell_.acc += Math.min(1, 0.55 + cell_.power * 0.12);
+        while (cell_.acc >= 1) {
+          cell_.acc -= 1;
+          stepCell();
+          if (hitsPlayer()) return true;
+        }
+        return false;
+      }
+
+      function animate() {
+        if ((cell_ || (effect && effect.type === 'goku')) && state === 'playing') draw();
+        requestAnimationFrame(animate);
       }
 
       function draw(showSnake = true) {
@@ -197,11 +373,69 @@
           ctx.restore();
         }
         if (showSnake) {
+          babies.forEach(b => {
+            ctx.save();
+            ctx.shadowColor = '#ffe14d';
+            ctx.shadowBlur = 12;
+            ctx.fillStyle = '#4be06a';
+            ctx.beginPath();
+            ctx.arc((b.x + .5) * cell, (b.y + .5) * cell, 6, 0, Math.PI * 2);
+            ctx.fill();
+            ctx.fillStyle = '#1b3b22';
+            ctx.fillRect((b.x + .5) * cell - 3, (b.y + .5) * cell - 2, 2, 2);
+            ctx.fillRect((b.x + .5) * cell + 1, (b.y + .5) * cell - 2, 2, 2);
+            ctx.restore();
+          });
+          if (cell_) {
+            cell_.body.forEach((part, index) => {
+              ctx.save();
+              ctx.shadowColor = '#ffd400';
+              ctx.shadowBlur = 18 + Math.random() * 8 + cell_.power * 3;
+              ctx.fillStyle = index === 0 ? '#7dff6a' : '#2fbf3f';
+              ctx.beginPath();
+              ctx.roundRect(part.x * cell + 2, part.y * cell + 2, cell - 4, cell - 4, 5);
+              ctx.fill();
+              ctx.fillStyle = '#1b3b22';
+              if (index % 2 === 0) { ctx.fillRect(part.x * cell + 7, part.y * cell + 8, 3, 3); ctx.fillRect(part.x * cell + 15, part.y * cell + 8, 3, 3); }
+              ctx.restore();
+              drawLightning(part);
+            });
+          }
+        }
+        if (showSnake && cell_ && gameTime() < cell_.announceUntil) {
+          ctx.save();
+          ctx.font = '800 34px Inter, system-ui, sans-serif';
+          ctx.textAlign = 'center';
+          ctx.fillStyle = '#7dff6a';
+          ctx.shadowColor = '#ffd400';
+          ctx.shadowBlur = 20;
+          ctx.fillText('CELL APPEARS!', canvas.width / 2, 60);
+          ctx.restore();
+        }
+        if (showSnake && powerUp) {
+          const blink = powerUp.life < 20 && powerUp.life % 2 === 0;
+          if (!blink) (powerUp.type === 'goku' ? drawGoku : drawSpidey)((powerUp.x + .5) * cell, (powerUp.y + .5) * cell);
+        }
+        if (showSnake) {
+          const goku = effect && effect.type === 'goku', spidey = effect && effect.type === 'spidey';
           snake.forEach((part, index) => {
-            ctx.fillStyle = ghostActive ? (index === 0 ? '#d4ffff' : '#6de8f4') : (index === 0 ? '#d5ff8b' : '#a9ef58');
+            ctx.save();
+            if (goku) {
+              ctx.shadowColor = '#ffd400';
+              ctx.shadowBlur = 20 + Math.random() * 8;
+              ctx.fillStyle = index === 0 ? '#fff6a0' : '#ffe14d';
+            } else if (spidey) {
+              ctx.shadowColor = '#ff2a2a';
+              ctx.shadowBlur = 12;
+              ctx.fillStyle = index === 0 ? '#ff6b6b' : '#e02424';
+            } else {
+              ctx.fillStyle = ghostActive ? (index === 0 ? '#d4ffff' : '#6de8f4') : (index === 0 ? '#d5ff8b' : '#a9ef58');
+            }
             ctx.beginPath();
             ctx.roundRect(part.x * cell + 2, part.y * cell + 2, cell - 4, cell - 4, 5);
             ctx.fill();
+            ctx.restore();
+            if (goku) drawLightning(part);
           });
         }
       }
@@ -219,7 +453,16 @@
       function updateGhost(now) {
         if (now >= nextGhostAt) activateGhost(now);
         if (ghostActive && now >= ghostUntil) ghostActive = false;
-        statusEl.textContent = ghostActive ? `GHOST MODE · ${Math.ceil((ghostUntil - now) / 1000)}s` : 'PLAYING';
+        refreshStatus(now);
+      }
+
+      function refreshStatus(now) {
+        const parts = [];
+        if (ghostActive) parts.push(`GHOST MODE · ${Math.ceil((ghostUntil - now) / 1000)}s`);
+        if (effect) parts.push(`${effects[effect.type].label} · ${Math.ceil((effect.until - now) / 1000)}s`);
+        if (cell_) parts.push(`CELL · ${Math.max(0, Math.ceil((cell_.until - now) / 1000))}s`);
+        else if (gokuCount > 0) parts.push(`CELL ${gokuCount}/${GOKUS_FOR_CELL}`);
+        statusEl.textContent = parts.length ? parts.join(' · ') : 'PLAYING';
       }
 
       function explode() {
@@ -261,12 +504,14 @@
 
       function schedule() {
         clearTimeout(timer);
-        timer = setTimeout(tick, Math.max(65, 165 - score * 4));
+        const base = Math.max(65, 165 - score * 4);
+        timer = setTimeout(tick, effect ? base * effects[effect.type].speed : base);
       }
 
       function tick() {
         if (state !== 'playing') return;
         const now = gameTime();
+        if (effect && now >= effect.until) effect = null;
         updateGhost(now);
         direction = nextDirection;
         const head = { x: snake[0].x + direction.x, y: snake[0].y + direction.y };
@@ -285,23 +530,33 @@
           return;
         }
         snake.unshift(head);
+        if (powerUp) {
+          if (head.x === powerUp.x && head.y === powerUp.y) {
+            effect = { type: powerUp.type, until: now + EFFECT_MS };
+            addScore(effects[powerUp.type].bonus, now);
+            if (powerUp.type === 'goku') {
+              if (cell_) spawnBaby();
+              else if (++gokuCount >= GOKUS_FOR_CELL) spawnCell(now);
+            }
+            powerUp = null;
+          } else if (--powerUp.life <= 0) powerUp = null;
+        }
         if (eating) {
-          score++;
-          scoreEl.textContent = score;
-          if (!highScoreAwarded && score >= highScoreTarget) {
-            highScoreAwarded = true;
-            activateGhost(now);
-            updateGhost(now);
-          }
-          if (score > best) {
-            best = score;
-            bestEl.textContent = best;
-            try { localStorage.setItem('neon-snake-best', String(best)); } catch (error) { console.warn('Best score could not be saved.', error); }
-          }
+          addScore(1, now);
           placeFood();
-        } else {
+          maybeSpawnPowerUp();
+        }
+        if (!eating) {
           snake.pop();
         }
+        const babyIndex = babies.findIndex(b => b.x === head.x && b.y === head.y);
+        if (babyIndex >= 0) {
+          babies.splice(babyIndex, 1);
+          score = Math.max(0, score - BABY_PENALTY);
+          scoreEl.textContent = score;
+        }
+        if (updateCell(now)) { explode(); return; }
+        updateGhost(now);
         draw();
         if (!food) { endGame(true); return; }
         schedule();
@@ -370,6 +625,7 @@
         button.addEventListener('click', () => turn(directions[button.dataset.direction]));
       });
       reset();
+      animate();
     })();
   </script>
 </body>
