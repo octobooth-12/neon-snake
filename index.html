@@ -116,7 +116,7 @@
         </div>
       </div>
       <div class="below">
-        <div><span class="section-label">THE RULES ARE SIMPLE</span>Eat the pink bites, get longer, and keep moving.<br>Every bite picks up the pace.</div>
+        <div><span class="section-label">THE RULES ARE SIMPLE</span>Eat the pink bites, get longer, and keep moving. Every bite picks up the pace.<br>Beat your best (or reach 10 if your best is 0) to get ghost mode. It also appears every 45 seconds of play, letting you pass through walls for 15 seconds.</div>
         <div class="touch-controls" aria-label="Directional controls">
           <button class="up" type="button" data-direction="up" aria-label="Move up">↑</button>
           <button class="left" type="button" data-direction="left" aria-label="Move left">←</button>
@@ -138,14 +138,20 @@
       const textEl = document.getElementById('overlay-text');
       const startButton = document.getElementById('start');
       const cols = 32, rows = 20, cell = 25;
+      const ghostDuration = 15000, ghostInterval = 45000;
       const directions = {
         up: { x: 0, y: -1 }, down: { x: 0, y: 1 },
         left: { x: -1, y: 0 }, right: { x: 1, y: 0 }
       };
-      const EFFECT_MS = 5000, POWERUP_LIFE = 70;
-      const effects = { goku: { speed: 0.55, bonus: 15 }, spidey: { speed: 1.7, bonus: 5 } };
-      let powerUp = null, effect = null, lastDelay = 0;
       let snake, direction, nextDirection, food, score, state = 'ready', timer;
+      let ghostActive, ghostUntil, nextGhostAt, highScoreTarget, highScoreAwarded;
+      let elapsed, activeSince;
+      const EFFECT_MS = 5000, POWERUP_LIFE = 70;
+      const effects = {
+        goku: { speed: 0.55, bonus: 15, label: 'SUPER SAIYAN +15' },
+        spidey: { speed: 1.7, bonus: 5, label: 'SPIDEY SENSE: SLOW +5' }
+      };
+      let powerUp = null, effect = null;
       let best = 0;
       try { best = Math.max(0, Number(localStorage.getItem('neon-snake-best')) || 0); } catch (error) { console.warn('Best score could not be loaded.', error); }
       bestEl.textContent = best;
@@ -155,11 +161,28 @@
         direction = directions.right;
         nextDirection = direction;
         score = 0;
+        ghostActive = false;
+        ghostUntil = 0;
+        nextGhostAt = ghostInterval;
+        highScoreTarget = best > 0 ? best + 1 : 10;
+        highScoreAwarded = false;
         powerUp = null;
         effect = null;
+        elapsed = 0;
+        activeSince = 0;
         scoreEl.textContent = score;
         placeFood();
         draw();
+      }
+
+      function placeFood() {
+        const free = [];
+        for (let y = 0; y < rows; y++) {
+          for (let x = 0; x < cols; x++) {
+            if (!snake.some(part => part.x === x && part.y === y)) free.push({ x, y });
+          }
+        }
+        food = free.length ? free[Math.floor(Math.random() * free.length)] : null;
       }
 
       function maybeSpawnPowerUp() {
@@ -240,17 +263,26 @@
         ctx.restore();
       }
 
-      function placeFood() {
-        const free = [];
-        for (let y = 0; y < rows; y++) {
-          for (let x = 0; x < cols; x++) {
-            if (!snake.some(part => part.x === x && part.y === y)) free.push({ x, y });
-          }
+      function addScore(points, now) {
+        score += points;
+        scoreEl.textContent = score;
+        if (!highScoreAwarded && score >= highScoreTarget) {
+          highScoreAwarded = true;
+          activateGhost(now);
         }
-        food = free.length ? free[Math.floor(Math.random() * free.length)] : null;
+        if (score > best) {
+          best = score;
+          bestEl.textContent = best;
+          try { localStorage.setItem('neon-snake-best', String(best)); } catch (error) { console.warn('Best score could not be saved.', error); }
+        }
       }
 
-      function draw() {
+      function animate() {
+        if (effect && effect.type === 'goku' && state === 'playing') draw();
+        requestAnimationFrame(animate);
+      }
+
+      function draw(showSnake = true) {
         ctx.fillStyle = '#0a1416';
         ctx.fillRect(0, 0, canvas.width, canvas.height);
         ctx.strokeStyle = '#172626';
@@ -269,82 +301,138 @@
           ctx.fill();
           ctx.restore();
         }
-        if (powerUp) {
+        if (showSnake && powerUp) {
           const blink = powerUp.life < 20 && powerUp.life % 2 === 0;
           if (!blink) (powerUp.type === 'goku' ? drawGoku : drawSpidey)((powerUp.x + .5) * cell, (powerUp.y + .5) * cell);
         }
-        const goku = effect && effect.type === 'goku', spidey = effect && effect.type === 'spidey';
-        snake.forEach((part, index) => {
-          ctx.save();
-          if (goku) {
-            ctx.shadowColor = '#ffd400';
-            ctx.shadowBlur = 20 + Math.random() * 8;
-            ctx.fillStyle = index === 0 ? '#fff6a0' : '#ffe14d';
-          } else if (spidey) {
-            ctx.shadowColor = '#ff2a2a';
-            ctx.shadowBlur = 12;
-            ctx.fillStyle = index === 0 ? '#ff6b6b' : '#e02424';
-          } else {
-            ctx.fillStyle = index === 0 ? '#d5ff8b' : '#a9ef58';
-          }
-          ctx.beginPath();
-          ctx.roundRect(part.x * cell + 2, part.y * cell + 2, cell - 4, cell - 4, 5);
-          ctx.fill();
-          ctx.restore();
-          if (goku) drawLightning(part);
-        });
+        if (showSnake) {
+          const goku = effect && effect.type === 'goku', spidey = effect && effect.type === 'spidey';
+          snake.forEach((part, index) => {
+            ctx.save();
+            if (goku) {
+              ctx.shadowColor = '#ffd400';
+              ctx.shadowBlur = 20 + Math.random() * 8;
+              ctx.fillStyle = index === 0 ? '#fff6a0' : '#ffe14d';
+            } else if (spidey) {
+              ctx.shadowColor = '#ff2a2a';
+              ctx.shadowBlur = 12;
+              ctx.fillStyle = index === 0 ? '#ff6b6b' : '#e02424';
+            } else {
+              ctx.fillStyle = ghostActive ? (index === 0 ? '#d4ffff' : '#6de8f4') : (index === 0 ? '#d5ff8b' : '#a9ef58');
+            }
+            ctx.beginPath();
+            ctx.roundRect(part.x * cell + 2, part.y * cell + 2, cell - 4, cell - 4, 5);
+            ctx.fill();
+            ctx.restore();
+            if (goku) drawLightning(part);
+          });
+        }
       }
 
-      function animate() {
-        if (effect && state === 'playing') draw();
-        requestAnimationFrame(animate);
+      function gameTime() {
+        return elapsed + (state === 'playing' ? performance.now() - activeSince : 0);
+      }
+
+      function activateGhost(now) {
+        ghostActive = true;
+        ghostUntil = now + ghostDuration;
+        nextGhostAt = now + ghostInterval;
+      }
+
+      function updateGhost(now) {
+        if (now >= nextGhostAt) activateGhost(now);
+        if (ghostActive && now >= ghostUntil) ghostActive = false;
+        refreshStatus(now);
+      }
+
+      function refreshStatus(now) {
+        const parts = [];
+        if (ghostActive) parts.push(`GHOST MODE · ${Math.ceil((ghostUntil - now) / 1000)}s`);
+        if (effect) parts.push(`${effects[effect.type].label} · ${Math.ceil((effect.until - now) / 1000)}s`);
+        statusEl.textContent = parts.length ? parts.join(' · ') : 'PLAYING';
+      }
+
+      function explode() {
+        state = 'exploding';
+        clearTimeout(timer);
+        statusEl.textContent = 'GAME OVER';
+        if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+          endGame(false);
+          return;
+        }
+        const particles = snake.flatMap(part => Array.from({ length: 5 }, () => {
+          const angle = Math.random() * Math.PI * 2;
+          const distance = 25 + Math.random() * 85;
+          return {
+            x: (part.x + .5) * cell, y: (part.y + .5) * cell,
+            dx: Math.cos(angle) * distance, dy: Math.sin(angle) * distance,
+            size: 3 + Math.random() * 5, color: Math.random() < .3 ? '#d5ff8b' : '#a9ef58'
+          };
+        }));
+        let started;
+        function frame(time) {
+          if (started === undefined) started = time;
+          const progress = Math.min((time - started) / 650, 1);
+          draw(false);
+          ctx.save();
+          ctx.globalAlpha = 1 - progress;
+          ctx.shadowColor = '#a9ef58';
+          ctx.shadowBlur = 12;
+          particles.forEach(particle => {
+            ctx.fillStyle = particle.color;
+            ctx.fillRect(particle.x + particle.dx * progress, particle.y + particle.dy * progress, particle.size, particle.size);
+          });
+          ctx.restore();
+          if (progress < 1) requestAnimationFrame(frame);
+          else endGame(false);
+        }
+        requestAnimationFrame(frame);
       }
 
       function schedule() {
         clearTimeout(timer);
         const base = Math.max(65, 165 - score * 4);
-        lastDelay = effect ? base * effects[effect.type].speed : base;
-        timer = setTimeout(tick, lastDelay);
-      }
-
-      function addScore(points) {
-        score += points;
-        scoreEl.textContent = score;
-        if (score > best) {
-          best = score;
-          bestEl.textContent = best;
-          try { localStorage.setItem('neon-snake-best', String(best)); } catch (error) { console.warn('Best score could not be saved.', error); }
-        }
+        timer = setTimeout(tick, effect ? base * effects[effect.type].speed : base);
       }
 
       function tick() {
         if (state !== 'playing') return;
+        const now = gameTime();
+        if (effect && now >= effect.until) effect = null;
+        updateGhost(now);
         direction = nextDirection;
         const head = { x: snake[0].x + direction.x, y: snake[0].y + direction.y };
+        if (head.x < 0 || head.x >= cols || head.y < 0 || head.y >= rows) {
+          if (!ghostActive) {
+            explode();
+            return;
+          }
+          head.x = (head.x + cols) % cols;
+          head.y = (head.y + rows) % rows;
+        }
         const eating = food && head.x === food.x && head.y === food.y;
         const body = eating ? snake : snake.slice(0, -1);
-        if (head.x < 0 || head.x >= cols || head.y < 0 || head.y >= rows ||
-            body.some(part => part.x === head.x && part.y === head.y)) {
+        if (body.some(part => part.x === head.x && part.y === head.y)) {
           endGame(false);
           return;
         }
         snake.unshift(head);
-        if (effect && (effect.remaining -= lastDelay) <= 0) { effect = null; statusEl.textContent = 'PLAYING'; }
         if (powerUp) {
           if (head.x === powerUp.x && head.y === powerUp.y) {
-            effect = { type: powerUp.type, remaining: EFFECT_MS };
-            statusEl.textContent = powerUp.type === 'goku' ? 'SUPER SAIYAN! +15' : 'SPIDEY SENSE: SLOW +5';
-            addScore(effects[powerUp.type].bonus);
+            effect = { type: powerUp.type, until: now + EFFECT_MS };
+            addScore(effects[powerUp.type].bonus, now);
             powerUp = null;
           } else if (--powerUp.life <= 0) powerUp = null;
         }
         if (eating) {
-          addScore(1);
+          addScore(1, now);
           placeFood();
           maybeSpawnPowerUp();
-        } else {
+        }
+        if (!eating) {
           snake.pop();
         }
+        updateGhost(now);
         draw();
         if (!food) { endGame(true); return; }
         schedule();
@@ -365,6 +453,7 @@
         clearTimeout(timer);
         reset();
         state = 'playing';
+        activeSince = performance.now();
         statusEl.textContent = 'PLAYING';
         overlay.hidden = true;
         schedule();
@@ -378,6 +467,7 @@
 
       function togglePause() {
         if (state === 'playing') {
+          elapsed = gameTime();
           state = 'paused';
           clearTimeout(timer);
           statusEl.textContent = 'PAUSED';
@@ -388,7 +478,8 @@
           startButton.focus();
         } else if (state === 'paused') {
           state = 'playing';
-          statusEl.textContent = 'PLAYING';
+          activeSince = performance.now();
+          updateGhost(elapsed);
           overlay.hidden = true;
           schedule();
         }
