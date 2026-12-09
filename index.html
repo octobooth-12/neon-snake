@@ -181,23 +181,14 @@
       }
 
       function placeFood() {
-        const free = [];
-        for (let y = 0; y < rows; y++) {
-          for (let x = 0; x < cols; x++) {
-            if (!snake.some(part => part.x === x && part.y === y)) free.push({ x, y });
-          }
-        }
+        food = null;
+        const free = freeSpots();
         food = free.length ? free[Math.floor(Math.random() * free.length)] : null;
       }
 
       function maybeSpawnPowerUp() {
         if (powerUp || effect || Math.random() > 0.3) return;
-        const free = [];
-        for (let y = 0; y < rows; y++) {
-          for (let x = 0; x < cols; x++) {
-            if (!snake.some(p => p.x === x && p.y === y) && !(food && food.x === x && food.y === y)) free.push({ x, y });
-          }
-        }
+        const free = freeSpots();
         if (!free.length) return;
         const spot = free[Math.floor(Math.random() * free.length)];
         powerUp = { ...spot, type: Math.random() < 0.5 ? 'goku' : 'spidey', life: POWERUP_LIFE };
@@ -320,8 +311,11 @@
           .filter(p => p.x >= 0 && p.x < cols && p.y >= 0 && p.y < rows &&
             !cell_.body.slice(0, -1).some(b => b.x === p.x && b.y === p.y));
         if (!options.length) return;
-        options.sort((a, b) => dist(a, target) - dist(b, target) || Math.random() - .5);
-        const next = options[0];
+        const blocked = p => (food && food.x === p.x && food.y === p.y) || (powerUp && powerUp.x === p.x && powerUp.y === p.y);
+        const open = options.filter(p => !blocked(p));
+        const choices = open.length ? open : options;
+        choices.sort((a, b) => dist(a, target) - dist(b, target) || Math.random() - .5);
+        const next = choices[0];
         cell_.body.unshift(next);
         const bi = babies.findIndex(b => b.x === next.x && b.y === next.y);
         if (bi >= 0) {
