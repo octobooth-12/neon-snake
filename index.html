@@ -295,12 +295,14 @@
       }
 
       function spawnCell(now) {
-        gokuCount = 0;
         const head = snake[0];
-        const spots = freeSpots().filter(p => Math.abs(p.x - head.x) + Math.abs(p.y - head.y) > 12);
+        const all = freeSpots();
+        const far = all.filter(p => Math.abs(p.x - head.x) + Math.abs(p.y - head.y) > 12);
+        const spots = far.length ? far : all;
         if (!spots.length) return;
+        gokuCount = 0;
         const s = spots[Math.floor(Math.random() * spots.length)];
-        cell_ = { body: [s, s, s, s], until: now + CELL_MS, power: 0, acc: 0 };
+        cell_ = { body: [s, s, s, s], until: now + CELL_MS, power: 0, acc: 0, announceUntil: now + 2000 };
       }
 
       function spawnBaby() {
@@ -400,6 +402,16 @@
             });
           }
         }
+        if (showSnake && cell_ && gameTime() < cell_.announceUntil) {
+          ctx.save();
+          ctx.font = '800 34px Inter, system-ui, sans-serif';
+          ctx.textAlign = 'center';
+          ctx.fillStyle = '#7dff6a';
+          ctx.shadowColor = '#ffd400';
+          ctx.shadowBlur = 20;
+          ctx.fillText('CELL APPEARS!', canvas.width / 2, 60);
+          ctx.restore();
+        }
         if (showSnake && powerUp) {
           const blink = powerUp.life < 20 && powerUp.life % 2 === 0;
           if (!blink) (powerUp.type === 'goku' ? drawGoku : drawSpidey)((powerUp.x + .5) * cell, (powerUp.y + .5) * cell);
@@ -449,6 +461,7 @@
         if (ghostActive) parts.push(`GHOST MODE · ${Math.ceil((ghostUntil - now) / 1000)}s`);
         if (effect) parts.push(`${effects[effect.type].label} · ${Math.ceil((effect.until - now) / 1000)}s`);
         if (cell_) parts.push(`CELL · ${Math.max(0, Math.ceil((cell_.until - now) / 1000))}s`);
+        else if (gokuCount > 0) parts.push(`CELL ${gokuCount}/${GOKUS_FOR_CELL}`);
         statusEl.textContent = parts.length ? parts.join(' · ') : 'PLAYING';
       }
 
