@@ -153,7 +153,7 @@
       };
       let powerUp = null, effect = null;
       let cell_ = null, babies = [], gokuCount = 0;
-      const CELL_MS = 10000, CELL_BONUS_MS = 5000, GOKUS_FOR_CELL = 5, BABY_PENALTY = 5;
+      const CELL_MS = 10000, CELL_BONUS_MS = 5000, GOKUS_FOR_CELL = 3, BABY_PENALTY = 5;
       let best = 0;
       try { best = Math.max(0, Number(localStorage.getItem('neon-snake-best')) || 0); } catch (error) { console.warn('Best score could not be loaded.', error); }
       bestEl.textContent = best;
